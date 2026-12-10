@@ -7,7 +7,8 @@
 //   "$50 in"           → shows popular currency targets as completion list
 //
 // Currency rates are fetched from open.er-api.com (free, no API key) on
-// startup and cached for the session. Falls back gracefully if offline.
+// startup and cached for the session. If it fails, allratestoday.com is tried
+// (same JSON, about 30 currencies). Falls back gracefully if offline.
 //
 // Unit conversions are fully offline (hardcoded factors).
 
@@ -339,18 +340,27 @@ class Converter {
     // MARK: - API fetch
     // =========================================================================
 
-    private func fetchRates() {
-        guard let url = URL(string: "https://open.er-api.com/v6/latest/USD") else { return }
+    // Tried in order until one returns rates.
+    private static let rateSources = [
+        "https://open.er-api.com/v6/latest/USD",
+        "https://allratestoday.com/api/open/latest/USD",
+    ]
 
-        URLSession.shared.dataTask(with: url) { [weak self] data, _, error in
+    private func fetchRates(from sources: [String] = Converter.rateSources) {
+        guard let source = sources.first, let url = URL(string: source) else { return }
+        let remaining = Array(sources.dropFirst())
+
+        URLSession.shared.dataTask(with: URLRequest(url: url, timeoutInterval: 15)) { [weak self] data, _, error in
             guard let data = data, error == nil else {
                 print("Converter: failed to fetch rates — \(error?.localizedDescription ?? "unknown")")
+                self?.fetchRates(from: remaining)
                 return
             }
 
             guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let ratesDict = json["rates"] as? [String: Double] else {
                 print("Converter: invalid rate response")
+                self?.fetchRates(from: remaining)
                 return
             }
 
